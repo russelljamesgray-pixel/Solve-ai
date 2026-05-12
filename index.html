@@ -1,0 +1,286 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export default function Page() {
+  const [question, setQuestion] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [answer, setAnswer] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [mode, setMode] = useState<"general" | "research" | "image">("general");
+  const [imageBase64, setImageBase64] = useState("");
+  const [imageType, setImageType] = useState("");
+  const [imagePreview, setImagePreview] = useState("");
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // Quick hint presets
+  const promptHints = useMemo(
+    () => [
+      "Explain it simply.",
+      "Give the fastest correct answer.",
+      "Use the web if needed.",
+      "Check the photo carefully.",
+    ],
+    []
+  );
+
+  // Handle image upload
+  async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const base64 = result.split(",")[1] || "";
+      setImageBase64(base64);
+      setImageType(file.type || "");
+      setImagePreview(result);
+      setMode("image");
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // Add a preset hint to the question box
+  function addHint(text: string) {
+    setQuestion((prev) => (prev ? `${prev}\n${text}` : text));
+  }
+
+  // Clear everything
+  function resetAll() {
+    setQuestion("");
+    setMessages([]);
+    setAnswer("");
+    setError("");
+    setMode("general");
+    setImageBase64("");
+    setImageType("");
+    setImagePreview("");
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  // Call the AI backend API
+  async function askAI() {
+    const q = question.trim();
+    if (!q || loading) return;
+
+    setLoading(true);
+    setError("");
+
+    const userMsg: Message = { role: "user", content: q };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      const res = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: q,
+          imageBase64: imageBase64 || undefined,
+          imageType: imageType || undefined,
+          mode,
+          history: messages,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+
+      const text = data.answer || "No answer returned.";
+      setAnswer(text);
+      setMessages((prev) => [...prev, { role: "assistant", content: text }]);
+    } catch (err: any) {
+      const msg = err?.message || "Something went wrong.";
+      setError(msg);
+      setAnswer(msg);
+      setMessages((prev) => [...prev, { role: "assistant", content: msg }]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="mx-auto max-w-7xl px-4 py-6 md:py-10">
+        {/* Title + mode buttons */}
+        <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h1 className="text-3xl font-black tracking-tight md:text-5xl">
+              AI Question Solver
+            </h1>
+            <p className="mt-2 max-w-2xl text-slate-300">
+              Ask anything, upload an image, and get a researched answer in a dedicated answer panel.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setMode("general")}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold ${
+                mode === "general" ? "bg-white text-slate-950" : "bg-slate-800 text-slate-200"
+              }`}
+            >
+              General
+            </button>
+            <button
+              onClick={() => setMode("research")}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold ${
+                mode === "research" ? "bg-white text-slate-950" : "bg-slate-800 text-slate-200"
+              }`}
+            >
+              Research
+            </button>
+            <button
+              onClick={() => fileRef.current?.click()}
+              className="rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Add Photo
+            </button>
+          </div>
+        </div>
+
+        {/* Layout: Input panel + Answer panel */}
+        <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">
+          {/* Input panel */}
+          <section className="rounded-3xl border border-slate-800 bg-slate-900 p-5 shadow-2xl shadow-black/20">
+            {/* Header: title + clear button */}
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold">Input</h2>
+              <button
+                onClick={resetAll}
+                className="rounded-xl border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800"
+              >
+                Clear
+              </button>
+            </div>
+
+            {/* Prompt hints (badges) */}
+            <div className="mt-4 flex flex-wrap gap-2">
+              {promptHints.map((hint) => (
+                <button
+                  key={hint}
+                  onClick={() => addHint(hint)}
+                  className="rounded-full border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  {hint}
+                </button>
+              ))}
+            </div>
+
+            {/* Main question textarea */}
+            <textarea
+              className="mt-4 min-h-52 w-full rounded-2xl border border-slate-700 bg-slate-950 p-4 text-base text-slate-100 outline-none placeholder:text-slate-500"
+              placeholder="Type your question here..."
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+            />
+
+            {/* Hidden file input */}
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              onChange={onFileChange}
+              className="mt-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-xl file:border-0 file:bg-slate-200 file:px-4 file:py-2 file:font-semibold file:text-slate-950 hover:file:bg-white"
+            />
+
+            {/* Image preview */}
+            {imagePreview ? (
+              <div className="mt-4 overflow-hidden rounded-2xl border border-slate-700 bg-slate-950">
+                <img
+                  src={imagePreview}
+                  alt="Preview"
+                  className="h-64 w-full object-contain"
+                />
+              </div>
+            ) : null}
+
+            {/* Ask buttons */}
+            <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+              <button
+                onClick={askAI}
+                disabled={loading || !question.trim()}
+                className="rounded-2xl bg-emerald-500 px-5 py-3 font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loading ? "Thinking..." : "Ask AI"}
+              </button>
+
+              <button
+                onClick={() => setMode("research")}
+                className="rounded-2xl border border-slate-700 px-5 py-3 font-bold text-slate-200 hover:bg-slate-800"
+              >
+                Use web research
+              </button>
+            </div>
+
+            {/* Error banner */}
+            {error ? (
+              <div className="mt-4 rounded-2xl border border-red-900 bg-red-950 px-4 py-3 text-sm text-red-200">
+                {error}
+              </div>
+            ) : null}
+
+            {/* Conversation history */}
+            <div className="mt-6">
+              <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-400">
+                Conversation
+              </h3>
+              <div className="mt-3 max-h-[320px] overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4">
+                {messages.length === 0 ? (
+                  <div className="text-sm text-slate-500">No messages yet.</div>
+                ) : (
+                  <div className="space-y-4">
+                    {messages.map((m, i) => (
+                      <div
+                        key={i}
+                        className={`rounded-2xl p-4 text-sm leading-6 ${
+                          m.role === "user"
+                            ? "ml-auto max-w-[90%] bg-slate-800 text-slate-100"
+                            : "mr-auto max-w-[90%] bg-slate-100 text-slate-950"
+                        }`}
+                      >
+                        <div className="mb-1 text-[11px] font-bold uppercase tracking-widest opacity-60">
+                          {m.role}
+                        </div>
+                        <div className="whitespace-pre-wrap">{m.content}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Answer panel */}
+          <section className="rounded-3xl border border-slate-800 bg-slate-900 p-5 shadow-2xl shadow-black/20">
+            <h2 className="text-xl font-bold">Answer</h2>
+            <div className="mt-4 min-h-[650px] rounded-2xl border border-slate-800 bg-slate-950 p-5">
+              {loading ? (
+                <div className="space-y-3">
+                  <div className="h-4 w-3/4 animate-pulse rounded bg-slate-800" />
+                  <div className="h-4 w-full animate-pulse rounded bg-slate-800" />
+                  <div className="h-4 w-5/6 animate-pulse rounded bg-slate-800" />
+                  <div className="h-4 w-2/3 animate-pulse rounded bg-slate-800" />
+                </div>
+              ) : answer ? (
+                <pre className="whitespace-pre-wrap text-sm leading-7 text-slate-100">
+                  {answer}
+                </pre>
+              ) : (
+                <div className="text-sm text-slate-500">
+                  Your answer will appear here after you submit a question.
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+}
